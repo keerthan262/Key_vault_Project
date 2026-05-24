@@ -5,7 +5,7 @@
  */
 
 import { defineContentScript } from 'wxt/utils/define-content-script';
-import { extractDomain } from '../../src/lib/crypto';
+import { getRootDomain, domainsMatch, isNeverSave, addToNeverSaveList, looksLikePasswordResetPage } from '../lib/urlMatcher';
 
 interface Cred {
   id: string;
@@ -17,6 +17,7 @@ interface Cred {
 
 export default defineContentScript({
   matches: ['<all_urls>'],
+  allFrames: true,
   runAt: 'document_idle',
 
   main() {
@@ -67,6 +68,8 @@ export default defineContentScript({
     }
 
     function isVisible(el: HTMLElement): boolean {
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
       if (el.offsetParent === null) return false;
       const r = el.getBoundingClientRect();
       return r.width > 0 && r.height > 0;
@@ -91,7 +94,7 @@ export default defineContentScript({
       try {
         resp = await browser.runtime.sendMessage({
           type: 'GET_CREDS_FOR_DOMAIN',
-          payload: { domain: location.hostname },
+          payload: { domain: getRootDomain(location.href) },
         });
       } catch { return; }
 
@@ -192,14 +195,11 @@ export default defineContentScript({
     // ─── Fill ─────────────────────────────────────────────────────────────────
 
     function doFill(cred: Cred, userField: HTMLInputElement | null, passField: HTMLInputElement) {
-      // Phishing guard: block fill if credential domain doesn't match the page
-      if (cred.siteUrl) {
-        const credDomain = extractDomain(cred.siteUrl);
-        const pageDomain = extractDomain(location.href);
-        if (credDomain !== pageDomain) {
-          showPhishingWarning(cred.siteName, credDomain, pageDomain);
-          return;
-        }
+      // Phishing guard: block fill if credential root domain doesn't match the page
+      // Uses root-domain matching so m.dominos.com ↔ dominos.com is allowed
+      if (cred.siteUrl && !domainsMatch(cred.siteUrl, location.href)) {
+        showPhishingWarning(cred.siteName, getRootDomain(cred.siteUrl), getRootDomain(location.href));
+        return;
       }
       if (userField) setNative(userField, cred.username);
       setNative(passField, cred.password);
@@ -237,11 +237,45 @@ export default defineContentScript({
       setTimeout(() => el.remove(), 8000);
     }
 
-    function setNative(el: HTMLInputElement, value: string) {
+    function setNative(el: HTMLInputElement, value: string, refillGuard = true) {
+      // Override autocomplete="off" so React/Angular state managers see the fill
+      el.removeAttribute('autocomplete');
+      el.setAttribute('autocomplete', el.type === 'password' ? 'current-password' : 'username');
+
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
       setter?.call(el, value);
       el.dispatchEvent(new Event('input', { bubbles: true }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
+      el.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true }));
+      el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
+
+      // Re-fill guard: some sites clear the field after a short delay
+      // Watch for up to 3 clears and re-apply the value
+      if (refillGuard) {
+        let refills = 0;
+        const mo = new MutationObserver(() => {
+          if (el.value === '' && refills < 3) {
+            refills++;
+            setter?.call(el, value);
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+          } else {
+            mo.disconnect();
+          }
+        });
+        mo.observe(el, { attributes: true, attributeFilter: ['value'] });
+        // Also poll via input event in case mutation doesn't fire
+        const onInput = () => {
+          if (el.value === '' && refills < 3) {
+            refills++;
+            setter?.call(el, value);
+          } else {
+            el.removeEventListener('input', onInput);
+            mo.disconnect();
+          }
+        };
+        el.addEventListener('input', onInput);
+        setTimeout(() => { mo.disconnect(); el.removeEventListener('input', onInput); }, 2000);
+      }
     }
 
     // ─── Auto-capture & save ──────────────────────────────────────────────────
@@ -249,84 +283,162 @@ export default defineContentScript({
     async function tryCapture(username: string, password: string) {
       if (!username || !password || password.length < 4) return;
 
+      // Respect the user's "Never save for this site" preference
+      if (await isNeverSave(location.href)) return;
+
       let resp: { creds: Cred[]; locked: boolean };
       try {
         resp = await browser.runtime.sendMessage({
           type: 'GET_CREDS_FOR_DOMAIN',
-          payload: { domain: location.hostname },
+          payload: { domain: getRootDomain(location.href) },
         });
       } catch { return; }
 
       if (resp.locked) {
-        // Vault is locked — queue it and notify user
         showLockedNotice(username);
         return;
       }
 
       const match = resp.creds.find((c) => c.username === username);
       if (!match) {
-        // New credential — auto-save with brief "Saved" toast + Undo
-        const result = await browser.runtime.sendMessage({
-          type: 'SAVE_CRED',
-          payload: {
-            siteName: document.title || extractDomain(location.href),
-            siteUrl: location.href,
-            username,
-            password,
-          },
-        }) as { success: boolean; id?: string; reason?: string };
-
-        if (result.success) showSavedToast(username, result.id!, 'saved');
+        // New credential — show save prompt (user confirms before storing)
+        showSavePrompt(username, password);
       } else if (match.password !== password) {
-        // Password changed — auto-update with toast + Undo
-        await browser.runtime.sendMessage({
-          type: 'UPDATE_CRED',
-          payload: { id: match.id, password },
-        });
-        showSavedToast(username, match.id, 'updated');
+        // Password changed — show update prompt
+        showUpdatePrompt(username, password, match.id, looksLikePasswordResetPage(location.href));
       }
     }
 
-    // ─── "Saved" confirmation toast (auto-dismiss, with Undo) ─────────────────
+    // ─── Save prompt (new credential) ────────────────────────────────────────
 
-    function showSavedToast(username: string, credId: string, mode: 'saved' | 'updated') {
+    function showSavePrompt(username: string, password: string) {
       saveToast?.remove();
+      const siteName = document.title || getRootDomain(location.href);
+      const domain = getRootDomain(location.href);
 
       const toast = document.createElement('div');
       toast.style.cssText = [
         'position:fixed','bottom:20px','right:20px',
         'z-index:2147483647',
-        'background:#1e293b','border:1px solid #22c55e',
-        'border-radius:12px','padding:12px 16px',
+        'background:#1e293b','border:1px solid #4f46e5',
+        'border-radius:12px','padding:14px 16px',
         'font-family:Inter,system-ui,sans-serif',
-        'box-shadow:0 8px 32px rgba(0,0,0,0.5)',
-        'min-width:220px','max-width:280px',
-        'display:flex','align-items:center','gap:10px',
+        'box-shadow:0 8px 32px rgba(0,0,0,0.6)',
+        'min-width:260px','max-width:320px',
       ].join(';');
 
-      const label = mode === 'saved' ? 'Password saved' : 'Password updated';
-
       toast.innerHTML = `
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2.5" stroke-linecap="round">
-          <path d="M20 6L9 17l-5-5"/>
-        </svg>
-        <div style="flex:1;min-width:0">
-          <p style="margin:0;font-size:13px;font-weight:600;color:#f1f5f9">${label}</p>
-          <p style="margin:0;font-size:11px;color:#64748b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${username} · KeyVault</p>
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#818cf8" stroke-width="2.5" stroke-linecap="round">
+            <rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+          </svg>
+          <span style="font-size:13px;font-weight:600;color:#f1f5f9;flex:1">Save to KeyVault?</span>
+          <button data-dismiss style="background:none;border:none;color:#64748b;cursor:pointer;font-size:18px;padding:0;line-height:1">×</button>
         </div>
-        <button data-undo style="background:none;border:1px solid #334155;border-radius:6px;color:#94a3b8;font-size:11px;padding:3px 8px;cursor:pointer;white-space:nowrap">Undo</button>
+        <p style="margin:0 0 10px;font-size:11px;color:#94a3b8">
+          <b style="color:#c7d2fe">${siteName}</b> · ${username}
+        </p>
+        <div style="display:flex;gap:8px">
+          <button data-save style="flex:1;background:#4f46e5;border:none;border-radius:7px;color:#fff;font-size:12px;font-weight:600;padding:7px;cursor:pointer">Save</button>
+          <button data-never style="flex:1;background:none;border:1px solid #334155;border-radius:7px;color:#64748b;font-size:12px;padding:7px;cursor:pointer">Never for ${domain}</button>
+          <button data-later style="background:none;border:1px solid #334155;border-radius:7px;color:#64748b;font-size:12px;padding:7px 10px;cursor:pointer">Not now</button>
+        </div>
       `;
 
-      let undone = false;
-      (toast.querySelector('[data-undo]') as HTMLButtonElement).addEventListener('click', async () => {
-        undone = true;
-        await browser.runtime.sendMessage({ type: 'DELETE_CRED', payload: { id: credId } });
-        toast.remove(); saveToast = null;
+      const dismiss = () => { toast.remove(); saveToast = null; };
+
+      (toast.querySelector('[data-dismiss]') as HTMLButtonElement).addEventListener('click', dismiss);
+      (toast.querySelector('[data-later]') as HTMLButtonElement).addEventListener('click', dismiss);
+
+      (toast.querySelector('[data-never]') as HTMLButtonElement).addEventListener('click', async () => {
+        await addToNeverSaveList(location.href);
+        dismiss();
+      });
+
+      (toast.querySelector('[data-save]') as HTMLButtonElement).addEventListener('click', async () => {
+        const result = await browser.runtime.sendMessage({
+          type: 'SAVE_CRED',
+          payload: { siteName, siteUrl: location.href, username, password },
+        }) as { success: boolean; id?: string };
+        if (result.success) showConfirmToast('Password saved');
+        dismiss();
       });
 
       document.body.appendChild(toast);
       saveToast = toast;
-      setTimeout(() => { if (!undone && saveToast === toast) { toast.remove(); saveToast = null; } }, 5000);
+      setTimeout(() => { if (saveToast === toast) dismiss(); }, 15_000);
+    }
+
+    // ─── Update prompt (password changed) ────────────────────────────────────
+
+    function showUpdatePrompt(username: string, newPassword: string, credId: string, isReset: boolean) {
+      saveToast?.remove();
+      const domain = getRootDomain(location.href);
+      const title = isReset ? 'Password reset detected' : 'Password changed';
+
+      const toast = document.createElement('div');
+      toast.style.cssText = [
+        'position:fixed','bottom:20px','right:20px',
+        'z-index:2147483647',
+        'background:#1e293b','border:1px solid #f59e0b',
+        'border-radius:12px','padding:14px 16px',
+        'font-family:Inter,system-ui,sans-serif',
+        'box-shadow:0 8px 32px rgba(0,0,0,0.6)',
+        'min-width:260px','max-width:320px',
+      ].join(';');
+
+      toast.innerHTML = `
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2.5" stroke-linecap="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          </svg>
+          <span style="font-size:13px;font-weight:600;color:#f1f5f9;flex:1">${title}</span>
+          <button data-dismiss style="background:none;border:none;color:#64748b;cursor:pointer;font-size:18px;padding:0;line-height:1">×</button>
+        </div>
+        <p style="margin:0 0 10px;font-size:11px;color:#94a3b8">
+          Update saved credentials for <b style="color:#fcd34d">${domain}</b>?
+        </p>
+        <div style="display:flex;gap:8px">
+          <button data-update style="flex:1;background:#d97706;border:none;border-radius:7px;color:#fff;font-size:12px;font-weight:600;padding:7px;cursor:pointer">Update</button>
+          <button data-keep style="flex:1;background:none;border:1px solid #334155;border-radius:7px;color:#64748b;font-size:12px;padding:7px;cursor:pointer">Keep old</button>
+        </div>
+      `;
+
+      const dismiss = () => { toast.remove(); saveToast = null; };
+      (toast.querySelector('[data-dismiss]') as HTMLButtonElement).addEventListener('click', dismiss);
+      (toast.querySelector('[data-keep]') as HTMLButtonElement).addEventListener('click', dismiss);
+      (toast.querySelector('[data-update]') as HTMLButtonElement).addEventListener('click', async () => {
+        await browser.runtime.sendMessage({ type: 'UPDATE_CRED', payload: { id: credId, password: newPassword } });
+        showConfirmToast('Password updated');
+        dismiss();
+      });
+
+      document.body.appendChild(toast);
+      saveToast = toast;
+      setTimeout(() => { if (saveToast === toast) dismiss(); }, 15_000);
+    }
+
+    // ─── Brief confirmation toast (after save/update) ─────────────────────────
+
+    function showConfirmToast(message: string) {
+      const el = document.createElement('div');
+      el.style.cssText = [
+        'position:fixed','bottom:20px','right:20px',
+        'z-index:2147483647',
+        'background:#1e293b','border:1px solid #22c55e',
+        'border-radius:10px','padding:10px 14px',
+        'font-family:Inter,system-ui,sans-serif',
+        'display:flex','align-items:center','gap:8px',
+        'box-shadow:0 4px 20px rgba(0,0,0,0.5)',
+      ].join(';');
+      el.innerHTML = `
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2.5" stroke-linecap="round">
+          <path d="M20 6L9 17l-5-5"/>
+        </svg>
+        <span style="font-size:12px;color:#f1f5f9">${message} · KeyVault</span>
+      `;
+      document.body.appendChild(el);
+      setTimeout(() => el.remove(), 3000);
     }
 
     // ─── "Vault locked" notice ────────────────────────────────────────────────
@@ -419,23 +531,23 @@ export default defineContentScript({
       }
     }
 
-    // Patch history API for SPA navigation
+    // Patch history API for SPA navigation (pushState, replaceState, popstate, hashchange)
     const origPush = history.pushState.bind(history);
     const origReplace = history.replaceState.bind(history);
     history.pushState = (...args) => { origPush(...args); onNavigate(); };
     history.replaceState = (...args) => { origReplace(...args); onNavigate(); };
     window.addEventListener('popstate', onNavigate);
+    window.addEventListener('hashchange', onNavigate);
 
-    // Catch hard navigations / tab close
+    // Catch hard navigations / tab close — queue silently, user confirms on next unlock
     window.addEventListener('beforeunload', () => {
       const u = lastUsername;
       const p = lastPassword;
       if (u && p) {
-        // best-effort fire-and-forget
         browser.runtime.sendMessage({
           type: 'SAVE_CRED',
           payload: {
-            siteName: document.title || extractDomain(location.href),
+            siteName: document.title || getRootDomain(location.href),
             siteUrl: location.href,
             username: u,
             password: p,
@@ -502,7 +614,7 @@ export default defineContentScript({
         if (!pf) return;
         browser.runtime.sendMessage({
           type: 'GET_CREDS_FOR_DOMAIN',
-          payload: { domain: location.hostname },
+          payload: { domain: getRootDomain(location.href) },
         }).then((r: unknown) => {
           const resp = r as { creds: Cred[]; locked: boolean };
           if (resp.creds.length > 0) showPicker(resp.creds, pf);

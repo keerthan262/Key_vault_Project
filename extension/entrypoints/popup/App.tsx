@@ -21,8 +21,10 @@ import {
   getCreds, setCreds, isUnlocked, setUnlocked,
   getStoredUser, setStoredUser, clearStoredUser,
   getPendingQueue, clearPendingQueue,
+  addPendingGenerated,
   type CachedCredential,
 } from '../../lib/extStorage';
+import { getRootDomain } from '../../lib/urlMatcher';
 import {
   generatePassword,
   analyzePassword,
@@ -257,6 +259,22 @@ export function PopupApp() {
     setGenCopied(true);
     setTimeout(() => setGenCopied(false), 2000);
     setTimeout(() => navigator.clipboard.writeText('').catch(() => {}), 30_000);
+
+    // Track this generated password against the active tab so the content
+    // script can link it back when the user pastes it into a form (Dominos bug fix)
+    try {
+      const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+      if (tab?.id && tab.url) {
+        const hash = await sha1(generated);
+        await addPendingGenerated({
+          tabId: tab.id,
+          tabUrl: tab.url,
+          rootDomain: getRootDomain(tab.url),
+          passwordHash: hash.slice(0, 8),
+          generatedAt: Date.now(),
+        });
+      }
+    } catch { /* non-critical */ }
   }
 
   // ─── Breach scan ──────────────────────────────────────────────────────────

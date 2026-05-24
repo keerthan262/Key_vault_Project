@@ -210,15 +210,39 @@ export async function sha1(input: string): Promise<string> {
   return bufToHex(new Uint8Array(hash)).toUpperCase();
 }
 
-/** Extracts normalized domain from a URL for indexing. */
+// Routing-only subdomains stripped before domain comparison
+const ROUTING_PREFIX = /^(www|m|mobile|app|auth|login|account|accounts|secure|api|cdn|static)\./i;
+const COMPOUND_TLDS = new Set([
+  'co.uk','co.in','co.jp','co.nz','co.za','co.au','co.kr',
+  'com.au','com.br','com.mx','com.ar','com.cn','com.hk','com.sg',
+  'com.tr','com.pk','com.ph','com.ng',
+  'net.au','org.au','gov.uk','gov.au','gov.in','ac.uk','me.uk','org.uk',
+]);
+
+/**
+ * Extracts the root domain from a URL.
+ * Strips routing subdomains (www, m, app, auth, …) and handles compound TLDs.
+ * m.dominos.com → dominos.com | bbc.co.uk → bbc.co.uk | app.slack.com → slack.com
+ */
 export function extractDomain(url: string): string {
+  let hostname: string;
   try {
-    const parsed = new URL(url.startsWith('http') ? url : `https://${url}`);
-    const parts = parsed.hostname.replace(/^www\./, '').split('.');
-    return parts.length > 2 ? parts.slice(-2).join('.') : parts.join('.');
+    const withProtocol = url.startsWith('http') ? url : `https://${url}`;
+    hostname = new URL(withProtocol).hostname.toLowerCase();
   } catch {
     return url.toLowerCase().trim();
   }
+
+  while (ROUTING_PREFIX.test(hostname)) {
+    hostname = hostname.replace(ROUTING_PREFIX, '');
+  }
+
+  const parts = hostname.split('.');
+  if (parts.length >= 3) {
+    const possibleCompound = parts.slice(-2).join('.');
+    if (COMPOUND_TLDS.has(possibleCompound)) return parts.slice(-3).join('.');
+  }
+  return parts.length >= 2 ? parts.slice(-2).join('.') : hostname;
 }
 
 /** Hashes a domain for storage — allows domain-based search without exposing URLs. */
