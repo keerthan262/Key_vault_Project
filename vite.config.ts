@@ -2,6 +2,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import path from 'path';
+/// <reference types="vitest" />
 
 export default defineConfig({
   plugins: [
@@ -60,5 +61,15 @@ export default defineConfig({
   },
   optimizeDeps: {
     exclude: ['@tauri-apps/api']
-  }
+  },
+  test: {
+    environment: 'node',
+    globals: true,
+    include: ['src/**/*.test.ts'],
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'lcov'],
+      include: ['src/lib/**'],
+    },
+  },
 });
