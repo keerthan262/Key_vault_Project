@@ -37,14 +37,18 @@ export default defineContentScript({
     // ─── Field detection ──────────────────────────────────────────────────────
 
     function findFields(): { user: HTMLInputElement | null; pass: HTMLInputElement | null } {
-      // Grab all visible password fields; prefer the first non-confirm one
       const allPass = Array.from(
         document.querySelectorAll<HTMLInputElement>('input[type="password"]')
       ).filter(isVisible);
 
-      // If two password fields exist it's likely a registration form — skip
-      if (allPass.length !== 1) return { user: null, pass: null };
-      const pass = allPass[0];
+      if (allPass.length === 0) return { user: null, pass: null };
+
+      // Prefer a field explicitly marked as current-password; otherwise take the first.
+      // Two visible password fields likely means change-password (old+new) — still
+      // pick the first so we can at least capture the login field.
+      const pass = allPass.find(
+        (el) => el.autocomplete === 'current-password' || el.name?.toLowerCase().includes('current')
+      ) ?? allPass[0];
 
       // Walk upward through common wrappers to find a sibling username field
       const candidates = Array.from(
@@ -282,36 +286,35 @@ export default defineContentScript({
 
     async function tryCapture(username: string, password: string) {
       if (!username || !password || password.length < 4) return;
-
-      // Respect the user's "Never save for this site" preference
       if (await isNeverSave(location.href)) return;
 
-      let resp: { creds: Cred[]; locked: boolean };
+      let resp: { creds: Cred[]; locked: boolean } = { creds: [], locked: false };
       try {
         resp = await browser.runtime.sendMessage({
           type: 'GET_CREDS_FOR_DOMAIN',
           payload: { domain: getRootDomain(location.href) },
         });
-      } catch { return; }
+      } catch { /* background unreachable — still show prompt */ }
 
       if (resp.locked) {
-        showLockedNotice(username);
+        // Vault is locked but still show the prompt.
+        // SAVE_CRED writes to kv_pending (browser.storage.local) which persists
+        // until the vault is unlocked and synced — credentials won't be lost.
+        showSavePrompt(username, password, true);
         return;
       }
 
       const match = resp.creds.find((c) => c.username === username);
       if (!match) {
-        // New credential — show save prompt (user confirms before storing)
-        showSavePrompt(username, password);
+        showSavePrompt(username, password, false);
       } else if (match.password !== password) {
-        // Password changed — show update prompt
         showUpdatePrompt(username, password, match.id, looksLikePasswordResetPage(location.href));
       }
     }
 
     // ─── Save prompt (new credential) ────────────────────────────────────────
 
-    function showSavePrompt(username: string, password: string) {
+    function showSavePrompt(username: string, password: string, vaultLocked = false) {
       saveToast?.remove();
       const siteName = document.title || getRootDomain(location.href);
       const domain = getRootDomain(location.href);
@@ -337,6 +340,7 @@ export default defineContentScript({
         </div>
         <p style="margin:0 0 10px;font-size:11px;color:#94a3b8">
           <b style="color:#c7d2fe">${siteName}</b> · ${username}
+          ${vaultLocked ? '<br><span style="color:#f59e0b">⚠ Vault locked — will sync on next unlock</span>' : ''}
         </p>
         <div style="display:flex;gap:8px">
           <button data-save style="flex:1;background:#4f46e5;border:none;border-radius:7px;color:#fff;font-size:12px;font-weight:600;padding:7px;cursor:pointer">Save</button>
@@ -475,12 +479,19 @@ export default defineContentScript({
 
     // ─── Intercept form submission ─────────────────────────────────────────────
 
+    const SUBMIT_SELECTORS = [
+      'button[type="submit"]',
+      'input[type="submit"]',
+      'button[name*="login" i]','button[id*="login" i]',
+      'button[name*="signin" i]','button[id*="signin" i]',
+      'button[name*="continue" i]','button[id*="continue" i]',
+      '[role="button"][class*="login" i]','[role="button"][class*="signin" i]',
+    ].join(',');
+
     function watchForm(passField: HTMLInputElement) {
       const form = passField.closest('form');
-      if (form) {
-        if ((form as HTMLElement & { _kv?: boolean })._kv) return;
+      if (form && !(form as HTMLElement & { _kv?: boolean })._kv) {
         (form as HTMLElement & { _kv?: boolean })._kv = true;
-
         form.addEventListener('submit', () => {
           const { user, pass } = findFields();
           const u = user?.value || lastUsername;
@@ -489,20 +500,15 @@ export default defineContentScript({
         });
       }
 
-      // Intercept login button clicks (SPA forms that skip form.submit)
-      const loginSelectors = [
-        'button[type="submit"]',
-        'button[name*="login" i]', 'button[id*="login" i]',
-        'button[name*="signin" i]', 'button[id*="signin" i]',
-        'input[type="submit"]',
-        '[role="button"][class*="login" i]', '[role="button"][class*="signin" i]',
-      ];
-      const container = form ?? passField.closest('div,section,main') ?? document.body;
-      const loginBtn = container.querySelector<HTMLElement>(loginSelectors.join(','));
-      if (loginBtn && !(loginBtn as HTMLElement & { _kv?: boolean })._kv) {
-        (loginBtn as HTMLElement & { _kv?: boolean })._kv = true;
-        loginBtn.addEventListener('click', () => {
-          // Small delay so the app can process the click before we read fields
+      // Attach to any submit button already in the DOM
+      attachSubmitButtons(form ?? passField.closest('div,section,main') ?? document.body);
+    }
+
+    function attachSubmitButtons(container: Element) {
+      container.querySelectorAll<HTMLElement>(SUBMIT_SELECTORS).forEach((btn) => {
+        if ((btn as HTMLElement & { _kv?: boolean })._kv) return;
+        (btn as HTMLElement & { _kv?: boolean })._kv = true;
+        btn.addEventListener('click', () => {
           setTimeout(() => {
             const { user, pass } = findFields();
             const u = user?.value || lastUsername;
@@ -510,7 +516,7 @@ export default defineContentScript({
             if (u && p) tryCapture(u, p).catch(() => {});
           }, 300);
         });
-      }
+      });
     }
 
     // ─── SPA navigation detection ─────────────────────────────────────────────
@@ -520,15 +526,29 @@ export default defineContentScript({
       const prevUrl = lastUrl;
       lastUrl = location.href;
 
-      // If we had tracked credentials on the previous URL, try to save them
       const u = lastUsername;
       const p = lastPassword;
-      lastUsername = '';
-      lastPassword = '';
 
-      if (u && p && prevUrl !== location.href) {
-        tryCapture(u, p).catch(() => {});
+      // Only clear credentials when leaving the root domain entirely.
+      // Within the same domain (multi-step login like Dominos email → password),
+      // keep lastUsername so it's still available on the password step.
+      if (!domainsMatch(prevUrl, location.href)) {
+        lastUsername = '';
+        lastPassword = '';
+      } else {
+        // Keep username across same-domain steps; clear password so we don't
+        // accidentally re-capture a stale value
+        lastPassword = '';
       }
+
+      // If we had BOTH fields on the previous URL, try to save
+      if (u && p) tryCapture(u, p).catch(() => {});
+
+      // Re-run form detection — new view may have rendered new password fields
+      setTimeout(() => {
+        const { pass } = findFields();
+        if (pass) attach(pass);
+      }, 400);
     }
 
     // Patch history API for SPA navigation (pushState, replaceState, popstate, hashchange)
@@ -597,7 +617,12 @@ export default defineContentScript({
 
     const obs = new MutationObserver(() => {
       const { pass } = findFields();
-      if (pass) attach(pass);
+      if (pass) {
+        attach(pass);
+        // Also scan for submit buttons that may have rendered after the password field
+        const container = pass.closest('form') ?? pass.closest('div,section,main') ?? document.body;
+        attachSubmitButtons(container);
+      }
       trackFields();
     });
     obs.observe(document.documentElement, { subtree: true, childList: true });
