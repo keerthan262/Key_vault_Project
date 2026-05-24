@@ -1,0 +1,59 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/schema.json",
+  "productName": "KeyVault",
+  "version": "1.0.0",
+  "identifier": "com.keyvault.app",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "KeyVault",
+        "width": 1100,
+        "height": 700,
+        "minWidth": 900,
+        "minHeight": 580,
+        "resizable": true,
+        "fullscreen": false,
+        "decorations": true,
+        "center": true,
+        "transparent": false,
+        "visible": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src https: data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src https://*.supabase.co https://haveibeenpwned.com https://api.pwnedpasswords.com https://www.google.com/s2/"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "category": "Utilities",
+    "copyright": "© 2024 KeyVault",
+    "shortDescription": "Zero-knowledge encrypted password manager",
+    "longDescription": "KeyVault is a zero-knowledge AES-256 encrypted password manager. Your master password never leaves your device.",
+    "macOS": {
+      "signingIdentity": null,
+      "minimumSystemVersion": "10.13"
+    },
+    "windows": {
+      "digestAlgorithm": "sha256",
+      "certificateThumbprint": null
+    }
+  },
+  "plugins": {
+    "clipboard-manager": {},
+    "biometric": {}
+  }
+}
