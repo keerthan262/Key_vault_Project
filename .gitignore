@@ -38,6 +38,14 @@ Thumbs.db
 *.log
 npm-debug.log*
 
+# Test output
+coverage/
+playwright-report/
+test-results/
+
+# Source maps (keep private, never ship)
+*.map
+
 # Cache
 .cache/
 .parcel-cache/

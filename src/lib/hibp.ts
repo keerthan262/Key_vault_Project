@@ -5,6 +5,7 @@
  */
 
 import { sha1 } from './crypto';
+import { logger } from './logger';
 import type { BreachInfo, PasswordBreachResult } from '@/types';
 
 const HIBP_API = 'https://haveibeenpwned.com/api/v3';
@@ -91,7 +92,7 @@ export async function checkMultipleEmails(
       const breaches = await checkEmailBreaches(email, apiKey);
       results.set(email, breaches);
     } catch (err) {
-      console.error(`[HIBP] Failed to check ${email}:`, err);
+      logger.error(`HIBP email check failed for ${email}`, err);
       results.set(email, []);
     }
     onProgress?.(i + 1, unique.length);

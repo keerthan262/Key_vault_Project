@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
 import type { User, Settings } from '@/types';
+import { logger } from '@/lib/logger';
 import {
   deriveKey,
   deriveWrappingKey,
@@ -244,12 +245,12 @@ export const useAuthStore = create<AuthState>()(
 
     setActiveProfile: (profileId: string) => {
       set({ activeProfileId: profileId });
-      saveSession(get().user?.id ?? '', profileId).catch(console.error);
+      saveSession(get().user?.id ?? '', profileId).catch((e) => logger.error('Session save failed', e));
     },
 
     updateLastActivity: () => {
       set({ lastActivity: Date.now() });
-      updateSessionActivity().catch(console.error);
+      updateSessionActivity().catch((e) => logger.error('Activity update failed', e));
     },
 
     checkAutoLock: (timeoutMinutes: number) => {

@@ -10,7 +10,7 @@ const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string;
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
 
 if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
-  console.warn('[KeyVault] Supabase env vars not set — running in offline mode.');
+  // Running in offline mode — Supabase env vars not provided
 }
 
 export const supabase = createClient(SUPABASE_URL ?? 'https://placeholder.supabase.co', SUPABASE_ANON_KEY ?? 'placeholder', {

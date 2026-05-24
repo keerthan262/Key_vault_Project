@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { Credential, EncryptedCredential, VaultFilter, PasswordHealth, VaultStats, BreachResult } from '@/types';
 import { encrypt, decrypt, hashDomain } from '@/lib/crypto';
+import { logger } from '@/lib/logger';
 import {
   saveCredentialLocally,
   getCredentialsByProfile,
@@ -142,7 +143,7 @@ export const useVaultStore = create<VaultState>()((set, get) => ({
     const enc: EncryptedCredential = { id, userId, profileId, encryptedData, iv, domainHash, updatedAt: now };
 
     await saveCredentialLocally(enc);
-    if (!OFFLINE_MODE) syncCredentialToServer(enc).catch(console.error);
+    if (!OFFLINE_MODE) syncCredentialToServer(enc).catch((e) => logger.error('Sync failed', e));
 
     set((s) => ({ credentials: [...s.credentials, credential] }));
     get().computeStats();
@@ -166,7 +167,7 @@ export const useVaultStore = create<VaultState>()((set, get) => ({
     const enc: EncryptedCredential = { id, userId, profileId: updated.profileId, encryptedData, iv, domainHash, updatedAt: now };
 
     await saveCredentialLocally(enc);
-    if (!OFFLINE_MODE) syncCredentialToServer(enc).catch(console.error);
+    if (!OFFLINE_MODE) syncCredentialToServer(enc).catch((e) => logger.error('Sync failed', e));
 
     set((s) => ({ credentials: s.credentials.map((c) => c.id === id ? updated : c) }));
     get().computeStats();
@@ -174,7 +175,7 @@ export const useVaultStore = create<VaultState>()((set, get) => ({
 
   deleteCredential: async (id) => {
     await deleteCredentialLocally(id);
-    if (!OFFLINE_MODE) deleteCredentialFromServer(id).catch(console.error);
+    if (!OFFLINE_MODE) deleteCredentialFromServer(id).catch((e) => logger.error('Delete sync failed', e));
     set((s) => ({ credentials: s.credentials.filter((c) => c.id !== id) }));
     get().computeStats();
   },
