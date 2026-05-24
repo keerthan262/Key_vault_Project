@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 420">
+  <title>KeyVault — Secure · Simple · Smart</title>
+  <style>
+    .bg     { fill: #ffffff; }
+    .shield { fill: #0C447C; }
+    .rim    { fill: none; stroke: #185FA5; stroke-width: 2.5; stroke-linejoin: round; }
+    .key    { fill: #FAC775; }
+    .wk     { font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif; font-weight: 700; }
+    .navy   { fill: #0C447C; }
+    .sky    { fill: #185FA5; }
+    .tgl    { fill: #185FA5; font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+              font-weight: 600; letter-spacing: 3.5px; }
+    .div    { stroke: #e2e8f0; stroke-width: 1; }
+
+    @media (prefers-color-scheme: dark) {
+      .bg     { fill: #0f172a; }
+      .shield { fill: #185FA5; }
+      .rim    { stroke: #60a5fa; }
+      .navy   { fill: #e2e8f0; }
+      .sky    { fill: #FAC775; }
+      .tgl    { fill: #94a3b8; }
+      .div    { stroke: #1e293b; }
+    }
+  </style>
+
+  <!-- Background -->
+  <rect class="bg" width="680" height="420"/>
+
+  <!-- ═══════════════════════════════════════════════
+       STACKED VARIANT  (left half, centred at x=170)
+       ═══════════════════════════════════════════════ -->
+
+  <!-- Shield + key icon, centred at (170, 158) -->
+  <g transform="translate(170,158)">
+    <!-- Shield body: rounded-top, straight sides, pointed bottom -->
+    <path class="shield"
+          d="M 0,-48 Q 40,-48 40,-34 L 40,8 Q 40,44 0,56 Q -40,44 -40,8 L -40,-34 Q -40,-48 0,-48 Z"/>
+    <path class="rim"
+          d="M 0,-48 Q 40,-48 40,-34 L 40,8 Q 40,44 0,56 Q -40,44 -40,8 L -40,-34 Q -40,-48 0,-48 Z"/>
+
+    <!-- Key ring (even-odd rule punches the centre hole) -->
+    <!-- Outer circle: centre (-4,0) r=16 → right=(12,0) left=(-20,0) -->
+    <!-- Inner circle: centre (-4,0) r= 8 → right=( 4,0) left=(-12,0) -->
+    <path fill-rule="evenodd" class="key" d="
+      M 12,0 A 16,16 0 1,0 -20,0 A 16,16 0 1,0 12,0
+      M  4,0 A  8,8  0 1,0 -12,0 A  8,8  0 1,0  4,0"/>
+
+    <!-- Key shaft (connects at right edge of ring, x=12) -->
+    <rect class="key" x="12" y="-3.5" width="24" height="7" rx="1.5"/>
+
+    <!-- Key teeth hanging below shaft -->
+    <rect class="key" x="22" y="3.5" width="5" height="9" rx="1"/>
+    <rect class="key" x="31" y="3.5" width="5" height="9" rx="1"/>
+  </g>
+
+  <!-- "KeyVault" wordmark -->
+  <text x="170" y="268" text-anchor="middle" font-size="44" class="wk">
+    <tspan class="navy">Key</tspan><tspan class="sky">Vault</tspan>
+  </text>
+
+  <!-- Tagline -->
+  <text x="170" y="295" text-anchor="middle" font-size="10.5" class="tgl">SECURE · SIMPLE · SMART</text>
+
+
+  <!-- ─── section divider ─────────────────────────────────────────── -->
+  <line x1="340" y1="48" x2="340" y2="376" class="div"/>
+
+
+  <!-- ═══════════════════════════════════════════════════════
+       HORIZONTAL VARIANT  (right half, icon + inline text)
+       ═══════════════════════════════════════════════════════ -->
+
+  <!-- Shield + key icon, centred at (424, 207) -->
+  <g transform="translate(424,207)">
+    <!-- Shield body (slightly smaller, ~82 % scale) -->
+    <path class="shield"
+          d="M 0,-38 Q 32,-38 32,-27 L 32,6 Q 32,36 0,46 Q -32,36 -32,6 L -32,-27 Q -32,-38 0,-38 Z"/>
+    <path class="rim"
+          d="M 0,-38 Q 32,-38 32,-27 L 32,6 Q 32,36 0,46 Q -32,36 -32,6 L -32,-27 Q -32,-38 0,-38 Z"/>
+
+    <!-- Key ring -->
+    <!-- Outer circle: centre (-3,0) r=13 → right=(10,0) left=(-16,0) -->
+    <!-- Inner circle: centre (-3,0) r= 6 → right=( 3,0) left=( -9,0) -->
+    <path fill-rule="evenodd" class="key" d="
+      M 10,0 A 13,13 0 1,0 -16,0 A 13,13 0 1,0 10,0
+      M  3,0 A  6,6  0 1,0  -9,0 A  6,6  0 1,0  3,0"/>
+
+    <!-- Key shaft -->
+    <rect class="key" x="10" y="-3" width="19" height="6" rx="1.5"/>
+
+    <!-- Key teeth -->
+    <rect class="key" x="17" y="3" width="4" height="7" rx="1"/>
+    <rect class="key" x="25" y="3" width="4" height="7" rx="1"/>
+  </g>
+
+  <!-- "KeyVault" wordmark (top-aligned with shield rim) -->
+  <text x="472" y="200" text-anchor="start" font-size="40" class="wk">
+    <tspan class="navy">Key</tspan><tspan class="sky">Vault</tspan>
+  </text>
+
+  <!-- Tagline -->
+  <text x="474" y="225" text-anchor="start" font-size="10.5" class="tgl">SECURE · SIMPLE · SMART</text>
+
+</svg>
