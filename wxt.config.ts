@@ -1,4 +1,5 @@
 import { defineConfig } from 'wxt';
+import { resolve } from 'path';
 
 export default defineConfig({
   srcDir: 'extension',
@@ -8,14 +9,18 @@ export default defineConfig({
   manifest: {
     name: 'KeyVault Password Manager',
     version: '1.0.0',
+    author: 'KeyVault',
+    homepage_url: 'https://github.com/keerthan262/Key_vault_Project',
     description: 'Zero-knowledge encrypted password manager with autofill',
     permissions: [
       'activeTab',
+      'tabs',
       'storage',
       'clipboardWrite',
       'contextMenus',
       'notifications',
-      'scripting'
+      'scripting',
+      'alarms',
     ],
     host_permissions: ['<all_urls>'],
     icons: {
@@ -39,6 +44,11 @@ export default defineConfig({
   vite: () => ({
     build: {
       target: 'esnext'
+    },
+    resolve: {
+      alias: {
+        '@': resolve(__dirname, 'src')
+      }
     }
   })
 });

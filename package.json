@@ -9,13 +9,18 @@
     "preview": "vite preview",
     "extension:dev": "wxt dev",
     "extension:build": "wxt build",
-    "extension:build:chrome": "wxt build -b chrome",
-    "extension:build:firefox": "wxt build -b firefox",
+    "extension:build:chrome": "wxt build -b chrome && cp -r extension/public/icon .output/chrome-mv3/icon && cp extension/public/inspector.html extension/public/inspector.js .output/chrome-mv3/",
+    "extension:build:firefox": "wxt build -b firefox && cp -r extension/public/icon .output/firefox-mv2/icon && cp extension/public/inspector.html extension/public/inspector.js .output/firefox-mv2/",
+    "package:chrome": "npm run extension:build:chrome && cd .output && zip -r ../keyvault-v1.0.0-chrome.zip chrome-mv3/ && cd ..",
+    "build:all": "npm run build && npm run extension:build:chrome",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
     "cap:sync": "cap sync",
     "cap:ios": "cap open ios",
     "cap:android": "cap open android",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "type-check": "tsc --noEmit"
   },
@@ -48,6 +53,7 @@
     "@typescript-eslint/eslint-plugin": "^7.18.0",
     "@typescript-eslint/parser": "^7.18.0",
     "@vitejs/plugin-react": "^4.7.0",
+    "@vitest/coverage-v8": "^4.1.7",
     "autoprefixer": "^10.4.21",
     "eslint": "^8.57.1",
     "eslint-plugin-react-hooks": "^4.6.2",
@@ -57,6 +63,7 @@
     "typescript": "^5.9.3",
     "vite": "^6.4.2",
     "vite-plugin-pwa": "^0.21.2",
+    "vitest": "^4.1.7",
     "wxt": "^0.20.26"
   }
 }
