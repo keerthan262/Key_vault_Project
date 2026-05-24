@@ -17,6 +17,10 @@ interface Cred {
 
 export default defineContentScript({
   matches: ['<all_urls>'],
+  excludeMatches: [
+    '*://key-vault-project-green.vercel.app/*',
+    '*://localhost/*',
+  ],
   allFrames: true,
   runAt: 'document_idle',
 
@@ -236,7 +240,7 @@ export default defineContentScript({
         </div>
         <button data-dismiss style="background:none;border:none;color:#64748b;cursor:pointer;font-size:16px;padding:0 2px;flex-shrink:0">×</button>
       `;
-      (el.querySelector('[data-dismiss]') as HTMLButtonElement).addEventListener('click', () => el.remove());
+      el.querySelector('[data-dismiss]')?.addEventListener('click', () => el.remove());
       document.body.appendChild(el);
       setTimeout(() => el.remove(), 8000);
     }
@@ -351,20 +355,22 @@ export default defineContentScript({
 
       const dismiss = () => { toast.remove(); saveToast = null; };
 
-      (toast.querySelector('[data-dismiss]') as HTMLButtonElement).addEventListener('click', dismiss);
-      (toast.querySelector('[data-later]') as HTMLButtonElement).addEventListener('click', dismiss);
+      toast.querySelector('[data-dismiss]')?.addEventListener('click', dismiss);
+      toast.querySelector('[data-later]')?.addEventListener('click', dismiss);
 
-      (toast.querySelector('[data-never]') as HTMLButtonElement).addEventListener('click', async () => {
+      toast.querySelector('[data-never]')?.addEventListener('click', async () => {
         await addToNeverSaveList(location.href);
         dismiss();
       });
 
-      (toast.querySelector('[data-save]') as HTMLButtonElement).addEventListener('click', async () => {
-        const result = await browser.runtime.sendMessage({
-          type: 'SAVE_CRED',
-          payload: { siteName, siteUrl: location.href, username, password },
-        }) as { success: boolean; id?: string };
-        if (result.success) showConfirmToast('Password saved');
+      toast.querySelector('[data-save]')?.addEventListener('click', async () => {
+        try {
+          const result = await browser.runtime.sendMessage({
+            type: 'SAVE_CRED',
+            payload: { siteName, siteUrl: location.href, username, password },
+          }) as { success: boolean; id?: string };
+          if (result.success) showConfirmToast('Password saved');
+        } catch { /* background unreachable */ }
         dismiss();
       });
 
@@ -409,11 +415,13 @@ export default defineContentScript({
       `;
 
       const dismiss = () => { toast.remove(); saveToast = null; };
-      (toast.querySelector('[data-dismiss]') as HTMLButtonElement).addEventListener('click', dismiss);
-      (toast.querySelector('[data-keep]') as HTMLButtonElement).addEventListener('click', dismiss);
-      (toast.querySelector('[data-update]') as HTMLButtonElement).addEventListener('click', async () => {
-        await browser.runtime.sendMessage({ type: 'UPDATE_CRED', payload: { id: credId, password: newPassword } });
-        showConfirmToast('Password updated');
+      toast.querySelector('[data-dismiss]')?.addEventListener('click', dismiss);
+      toast.querySelector('[data-keep]')?.addEventListener('click', dismiss);
+      toast.querySelector('[data-update]')?.addEventListener('click', async () => {
+        try {
+          await browser.runtime.sendMessage({ type: 'UPDATE_CRED', payload: { id: credId, password: newPassword } });
+          showConfirmToast('Password updated');
+        } catch { /* background unreachable */ }
         dismiss();
       });
 
